@@ -111,6 +111,20 @@ func WithOmitID() GeneratorOption {
 	}
 }
 
+// WithInlineBundleRoot places each bundled root message schema at the top level
+// instead of under "$defs" behind a root "$ref". It applies only when bundling
+// is enabled with WithBundle.
+//
+// Inlining preserves the root message's ProtoJSON type (such as "object" for
+// regular messages or "string" for google.protobuf.Timestamp), keeps referenced
+// schemas in "$defs", and omits "$defs" when empty. Recursive root messages
+// remain in "$defs" so internal "#/$defs/..." references resolve.
+func WithInlineBundleRoot() GeneratorOption {
+	return func(p *Generator) {
+		p.inlineBundleRoot = true
+	}
+}
+
 // Generator is a JSON schema generator for protobuf messages.
 type Generator struct {
 	schema               map[protoreflect.FullName]*msgSchema
@@ -120,6 +134,7 @@ type Generator struct {
 	strict               bool
 	bundle               bool
 	omitID               bool
+	inlineBundleRoot     bool
 }
 
 // NewGenerator creates a new JSON schema generator with the given options.
@@ -171,6 +186,22 @@ func (p *Generator) FileName(name protoreflect.FullName) string {
 
 // bundleSchema creates a bundled schema for the given entry.
 func (p *Generator) bundleSchema(entry *msgSchema) map[string]any {
+	if p.inlineBundleRoot {
+		result := maps.Clone(entry.schema)
+		if !p.omitID {
+			result["$id"] = p.getID(entry.desc.FullName(), true)
+		}
+		if len(entry.refs) > 0 {
+			defs := make(map[string]any, len(entry.refs))
+			for ref := range entry.refs {
+				p.bundleReferences(ref, defs)
+			}
+			if len(defs) > 0 {
+				result["$defs"] = defs
+			}
+		}
+		return result
+	}
 	defs := make(map[string]any, len(entry.refs)+1)
 	defs[strings.TrimPrefix(entry.id, defsPrefix)] = entry.schema
 	// Collect all referenced schemas.

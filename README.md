@@ -317,6 +317,12 @@ The JSON Schema plugin supports the following options:
   "ignore unknown fields" option in [Protobuf JSON](https://protobuf.dev/programming-guides/json/#json-options).
 - `omit_id` - If `true`, omits the root `$id` keyword from generated schemas. Output file names do not
   change. Defaults to `false`.
+- `inline_bundle_root` - If `true`, bundle targets place the root message schema at the top level
+  instead of under `$defs` behind a root `$ref`, and omit `$defs` when no other schemas are
+  referenced. Inlining preserves the root message's ProtoJSON type (such as `type: "object"` for
+  regular messages or `type: "string"` for `google.protobuf.Timestamp`). Recursive root messages
+  remain in `$defs` so internal `#/$defs/...` references resolve. The plugin returns an error if
+  `inline_bundle_root` is `true` and no bundle target is selected. Defaults to `false`.
 
 ## Community
 

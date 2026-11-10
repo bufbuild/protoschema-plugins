@@ -21,6 +21,7 @@ import (
 	"path"
 	"path/filepath"
 	"slices"
+	"strings"
 	"testing"
 
 	"github.com/bufbuild/buf/private/bufpkg/bufimage"
@@ -93,6 +94,140 @@ func TestParseOptionsOmitIDInvalidBoolean(t *testing.T) {
 
 	_, err := parseOptions("omit_id=invalid")
 	require.EqualError(t, err, `invalid boolean value "invalid", expected true or false`)
+}
+
+func TestJSONSchemaHandlerInlineBundleRoot(t *testing.T) {
+	t.Parallel()
+
+	bundled := fileContents(runHandler(t, "target=proto-strict-bundle"))
+	require.NotEmpty(t, bundled)
+
+	t.Run("inline_bundle_root=true inlines root and keeps $id", func(t *testing.T) {
+		t.Parallel()
+		inlined := fileContents(runHandler(t, "target=proto-strict-bundle,inline_bundle_root=true"))
+		require.Len(t, inlined, len(bundled))
+
+		for name, content := range inlined {
+			require.Contains(t, bundled, name)
+			var schema map[string]any
+			require.NoError(t, json.Unmarshal([]byte(content), &schema), name)
+			require.Equal(t, "object", schema["type"], name)
+			require.Equal(t, name, schema["$id"], name)
+			require.NotContains(t, schema, "$ref", name)
+		}
+	})
+
+	t.Run("inline_bundle_root=true with omit_id=true omits $id", func(t *testing.T) {
+		t.Parallel()
+		omitted := fileContents(runHandler(t, "target=proto-strict-bundle,inline_bundle_root=true,omit_id=true"))
+		require.Len(t, omitted, len(bundled))
+
+		for name, content := range omitted {
+			require.Contains(t, bundled, name)
+			var schema map[string]any
+			require.NoError(t, json.Unmarshal([]byte(content), &schema), name)
+			require.Equal(t, "object", schema["type"], name)
+			require.NotContains(t, schema, "$id", name)
+			require.NotContains(t, schema, "$ref", name)
+		}
+	})
+
+	t.Run("inline_bundle_root=false matches baseline", func(t *testing.T) {
+		t.Parallel()
+		kept := fileContents(runHandler(t, "target=proto-strict-bundle,inline_bundle_root=false"))
+		require.Equal(t, bundled, kept)
+	})
+
+	t.Run("later inline_bundle_root=false overrides earlier true", func(t *testing.T) {
+		t.Parallel()
+		overridden := fileContents(runHandler(t, "target=proto-strict-bundle,inline_bundle_root=true,inline_bundle_root=false"))
+		require.Equal(t, bundled, overridden)
+	})
+
+	t.Run("mixed targets inline only bundle files", func(t *testing.T) {
+		t.Parallel()
+		baseline := fileContents(runHandler(t, "target=proto-strict+proto-strict-bundle"))
+		mixed := fileContents(runHandler(t, "target=proto-strict+proto-strict-bundle,inline_bundle_root=true"))
+		require.Len(t, mixed, len(baseline))
+
+		for name, baseContent := range baseline {
+			mixedContent, ok := mixed[name]
+			require.True(t, ok, name)
+			if !strings.HasSuffix(name, ".bundle.json") {
+				require.Equal(t, baseContent, mixedContent, name)
+				continue
+			}
+			var schema map[string]any
+			require.NoError(t, json.Unmarshal([]byte(mixedContent), &schema), name)
+			require.Equal(t, "object", schema["type"], name)
+			require.Equal(t, name, schema["$id"], name)
+			require.NotContains(t, schema, "$ref", name)
+		}
+	})
+}
+
+func TestParseOptionsInlineBundleRoot(t *testing.T) {
+	t.Parallel()
+
+	tests := []struct {
+		name      string
+		param     string
+		wantCount int
+		wantErrIs error
+		wantErr   string
+	}{
+		{
+			name:      "non-bundle target with true returns error",
+			param:     "target=proto-strict,inline_bundle_root=true",
+			wantErrIs: errInlineBundleRootRequiresBundle,
+		},
+		{
+			name:      "non-bundle target with false succeeds",
+			param:     "target=proto-strict,inline_bundle_root=false",
+			wantCount: 1,
+		},
+		{
+			name:      "later false overrides earlier true on non-bundle target",
+			param:     "target=proto-strict,inline_bundle_root=true,inline_bundle_root=false",
+			wantCount: 1,
+		},
+		{
+			name:      "default targets include bundles",
+			param:     "inline_bundle_root=true",
+			wantCount: len(allTargets),
+		},
+		{
+			name:      "all targets include bundles",
+			param:     "target=all,inline_bundle_root=true",
+			wantCount: len(allTargets),
+		},
+		{
+			name:      "mixed targets with a bundle succeed",
+			param:     "target=proto-strict+proto-strict-bundle,inline_bundle_root=true",
+			wantCount: 2,
+		},
+		{
+			name:    "invalid boolean returns error",
+			param:   "target=proto-strict-bundle,inline_bundle_root=invalid",
+			wantErr: `invalid boolean value "invalid", expected true or false`,
+		},
+	}
+
+	for _, testCase := range tests {
+		t.Run(testCase.name, func(t *testing.T) {
+			t.Parallel()
+			opts, err := parseOptions(testCase.param)
+			switch {
+			case testCase.wantErrIs != nil:
+				require.ErrorIs(t, err, testCase.wantErrIs)
+			case testCase.wantErr != "":
+				require.EqualError(t, err, testCase.wantErr)
+			default:
+				require.NoError(t, err)
+				require.Len(t, opts, testCase.wantCount)
+			}
+		})
+	}
 }
 
 // runHandler runs the plugin on the test image with the given parameter.
