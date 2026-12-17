@@ -3,7 +3,7 @@ module github.com/bufbuild/protoschema-plugins
 go 1.26.7
 
 require (
-	buf.build/gen/go/bufbuild/protovalidate/protocolbuffers/go v1.36.12-20260825204119-511051f7f437.2
+	buf.build/gen/go/bufbuild/protovalidate/protocolbuffers/go v1.36.12-20261204210525-474a40234d2e.2
 	buf.build/go/protovalidate v1.4.1
 	github.com/bufbuild/buf v1.76.0
 	github.com/bufbuild/protoplugin v0.0.0-20261123142728-952b4b12a941
