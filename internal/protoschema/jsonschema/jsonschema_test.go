@@ -40,16 +40,12 @@ func TestJSONSchemaGolden(t *testing.T) {
 
 	schemas := generator.Generate()
 	require.NoError(t, err)
-	for _, jsonSchema := range schemas {
+	for name, jsonSchema := range schemas {
 		// Serialize the JSON
 		data, err := json.MarshalIndent(jsonSchema, "", "  ")
 		require.NoError(t, err)
 
-		identifier, ok := jsonSchema["$id"].(string)
-		require.True(t, ok)
-		require.NotEmpty(t, identifier)
-
-		filePath := filepath.Join(dirPath, identifier)
+		filePath := filepath.Join(dirPath, generator.FileName(name))
 		err = golden.CheckGolden(filePath, string(data)+"\n")
 		require.NoError(t, err)
 	}
@@ -195,4 +191,61 @@ func readSchema(t *testing.T, path string) map[string]any {
 	var schema map[string]any
 	require.NoError(t, json.Unmarshal(data, &schema))
 	return schema
+}
+
+func TestGeneratorFileName(t *testing.T) {
+	t.Parallel()
+
+	tests := []struct {
+		name string
+		opts []GeneratorOption
+		want string
+	}{
+		{
+			name: "proto",
+			want: "example.v1.Order.schema.json",
+		},
+		{
+			name: "proto-bundle",
+			opts: []GeneratorOption{WithBundle()},
+			want: "example.v1.Order.schema.bundle.json",
+		},
+		{
+			name: "proto-strict",
+			opts: []GeneratorOption{WithStrict()},
+			want: "example.v1.Order.schema.strict.json",
+		},
+		{
+			name: "proto-strict-bundle",
+			opts: []GeneratorOption{WithStrict(), WithBundle()},
+			want: "example.v1.Order.schema.strict.bundle.json",
+		},
+		{
+			name: "json",
+			opts: []GeneratorOption{WithJSONNames()},
+			want: "example.v1.Order.jsonschema.json",
+		},
+		{
+			name: "json-bundle",
+			opts: []GeneratorOption{WithJSONNames(), WithBundle()},
+			want: "example.v1.Order.jsonschema.bundle.json",
+		},
+		{
+			name: "json-strict",
+			opts: []GeneratorOption{WithJSONNames(), WithStrict()},
+			want: "example.v1.Order.jsonschema.strict.json",
+		},
+		{
+			name: "json-strict-bundle",
+			opts: []GeneratorOption{WithJSONNames(), WithStrict(), WithBundle()},
+			want: "example.v1.Order.jsonschema.strict.bundle.json",
+		},
+	}
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			gen := NewGenerator(tc.opts...)
+			require.Equal(t, tc.want, gen.FileName("example.v1.Order"))
+		})
+	}
 }
