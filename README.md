@@ -315,6 +315,8 @@ The JSON Schema plugin supports the following options:
   `true`, causing unknown fields to be ignored instead of erroring. Defaults to `false`. Useful when a
   client/sender may have a different version the schema than the server/receiver. Similar to the
   "ignore unknown fields" option in [Protobuf JSON](https://protobuf.dev/programming-guides/json/#json-options).
+- `omit_id` - If `true`, omits the root `$id` keyword from generated schemas. Output file names do not
+  change. Defaults to `false`.
 
 ## Community
 

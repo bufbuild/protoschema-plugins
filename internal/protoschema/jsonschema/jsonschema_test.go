@@ -15,15 +15,19 @@
 package jsonschema
 
 import (
+	"bytes"
 	"encoding/json"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 
+	testv1 "github.com/bufbuild/protoschema-plugins/internal/gen/proto/buf/protoschema/test/v1"
 	"github.com/bufbuild/protoschema-plugins/internal/protoschema/golden"
 	"github.com/santhosh-tekuri/jsonschema/v6"
 	"github.com/stretchr/testify/require"
+	"google.golang.org/protobuf/reflect/protoreflect"
 	"gopkg.in/yaml.v3"
 )
 
@@ -192,7 +196,6 @@ func readSchema(t *testing.T, path string) map[string]any {
 	require.NoError(t, json.Unmarshal(data, &schema))
 	return schema
 }
-
 func TestGeneratorFileName(t *testing.T) {
 	t.Parallel()
 
@@ -246,6 +249,79 @@ func TestGeneratorFileName(t *testing.T) {
 			t.Parallel()
 			gen := NewGenerator(tc.opts...)
 			require.Equal(t, tc.want, gen.FileName("example.v1.Order"))
+		})
+	}
+}
+
+func compileGeneratedSchema(t *testing.T, gen *Generator, target protoreflect.FullName) *jsonschema.Schema {
+	t.Helper()
+	compiler := jsonschema.NewCompiler()
+	for name, schema := range gen.Generate() {
+		raw, err := json.Marshal(schema)
+		require.NoError(t, err)
+		doc, err := jsonschema.UnmarshalJSON(bytes.NewReader(raw))
+		require.NoError(t, err)
+		require.NoError(t, compiler.AddResource(gen.FileName(name), doc))
+	}
+	compiled, err := compiler.Compile(gen.FileName(target))
+	require.NoError(t, err)
+	return compiled
+}
+
+func TestOmitID(t *testing.T) {
+	t.Parallel()
+
+	tests := []struct {
+		name     string
+		baseOpts []GeneratorOption
+	}{
+		{
+			name:     "bundled schema omits $id and keeps $ref",
+			baseOpts: []GeneratorOption{WithStrict(), WithBundle()},
+		},
+		{
+			name:     "non-bundled schema omits $id and resolves cross-file $ref",
+			baseOpts: []GeneratorOption{WithStrict()},
+		},
+	}
+
+	for _, testCase := range tests {
+		t.Run(testCase.name, func(t *testing.T) {
+			t.Parallel()
+			desc := (&testv1.Product{}).ProtoReflect().Descriptor()
+
+			baseline := NewGenerator(testCase.baseOpts...)
+			require.NoError(t, baseline.Add(desc))
+			wantAll := baseline.Generate()
+
+			omitted := NewGenerator(append(slices.Clone(testCase.baseOpts), WithOmitID())...)
+			require.NoError(t, omitted.Add(desc))
+			gotAll := omitted.Generate()
+
+			require.Len(t, gotAll, len(wantAll))
+			for name, want := range wantAll {
+				require.Equal(t, baseline.FileName(name), omitted.FileName(name))
+				got, ok := gotAll[name]
+				require.True(t, ok, name)
+				require.Contains(t, want, "$id", name)
+				delete(want, "$id")
+				require.Equal(t, want, got, name)
+			}
+
+			compiled := compileGeneratedSchema(t, omitted, desc.FullName())
+			require.NoError(t, compiled.Validate(map[string]any{
+				"product_id":   1,
+				"product_name": "apple",
+				"price":        1.5,
+				"location":     map[string]any{"lat": 37.7, "long": -122.4},
+			}))
+			err := compiled.Validate(map[string]any{
+				"product_id":   1,
+				"product_name": "apple",
+				"price":        1.5,
+				"location":     map[string]any{"lat": 91.0, "long": -122.4},
+			})
+			require.ErrorContains(t, err, "/location/lat")
 		})
 	}
 }

@@ -16,6 +16,7 @@ package pluginjsonschema
 
 import (
 	"bytes"
+	"encoding/json"
 	"os"
 	"path"
 	"path/filepath"
@@ -36,6 +37,68 @@ func TestJSONSchemaHandler(t *testing.T) {
 	t.Parallel()
 
 	goldenPath := filepath.FromSlash("../../../testdata/jsonschema")
+	response := runHandler(t, "")
+	require.Equal(t, gatherGoldenFiles(t, goldenPath), fileNames(response))
+
+	for _, file := range response.GetFile() {
+		t.Run(file.GetName(), func(t *testing.T) {
+			t.Parallel()
+			filename := path.Join(goldenPath, file.GetName())
+			want, err := os.ReadFile(filename)
+			require.NoError(t, err)
+			require.Equal(t, string(want), file.GetContent())
+		})
+	}
+}
+
+func TestJSONSchemaHandlerOmitID(t *testing.T) {
+	t.Parallel()
+
+	baseline := fileContents(runHandler(t, "target=proto+proto-strict-bundle"))
+	require.NotEmpty(t, baseline)
+
+	t.Run("omit_id=true strips only $id from bundled and non-bundled files", func(t *testing.T) {
+		t.Parallel()
+		omitted := fileContents(runHandler(t, "target=proto+proto-strict-bundle,omit_id=true"))
+		require.Len(t, omitted, len(baseline))
+
+		for name, baseContent := range baseline {
+			omittedContent, ok := omitted[name]
+			require.True(t, ok, name)
+
+			var want, got map[string]any
+			require.NoError(t, json.Unmarshal([]byte(baseContent), &want), name)
+			require.NoError(t, json.Unmarshal([]byte(omittedContent), &got), name)
+			require.Contains(t, want, "$id", name)
+			delete(want, "$id")
+			require.Equal(t, want, got, name)
+		}
+	})
+
+	t.Run("omit_id=false matches baseline", func(t *testing.T) {
+		t.Parallel()
+		kept := fileContents(runHandler(t, "target=proto+proto-strict-bundle,omit_id=false"))
+		require.Equal(t, baseline, kept)
+	})
+
+	t.Run("later omit_id=false overrides earlier omit_id=true", func(t *testing.T) {
+		t.Parallel()
+		overridden := fileContents(runHandler(t, "target=proto+proto-strict-bundle,omit_id=true,omit_id=false"))
+		require.Equal(t, baseline, overridden)
+	})
+}
+
+func TestParseOptionsOmitIDInvalidBoolean(t *testing.T) {
+	t.Parallel()
+
+	_, err := parseOptions("omit_id=invalid")
+	require.EqualError(t, err, `invalid boolean value "invalid", expected true or false`)
+}
+
+// runHandler runs the plugin on the test image with the given parameter.
+func runHandler(t *testing.T, parameter string) *pluginpb.CodeGeneratorResponse {
+	t.Helper()
+
 	inputImage := filepath.FromSlash("../../../testdata/codegenrequest/input.json")
 
 	by, err := os.ReadFile(inputImage)
@@ -45,7 +108,7 @@ func TestJSONSchemaHandler(t *testing.T) {
 	require.NoError(t, err)
 	image, err := bufimage.NewImageForProto(protoImage)
 	require.NoError(t, err)
-	codeGeneratorRequest, err := bufimage.ImageToCodeGeneratorRequest(image, "", nil, false, false)
+	codeGeneratorRequest, err := bufimage.ImageToCodeGeneratorRequest(image, parameter, nil, false, false)
 	require.NoError(t, err)
 
 	request, err := protoencoding.NewWireMarshaler().Marshal(codeGeneratorRequest)
@@ -68,23 +131,25 @@ func TestJSONSchemaHandler(t *testing.T) {
 	response := new(pluginpb.CodeGeneratorResponse)
 	err = protoencoding.NewWireUnmarshaler(nil).Unmarshal(stdout.Bytes(), response)
 	require.NoError(t, err)
+	require.Empty(t, response.GetError())
+	return response
+}
 
-	wantFiles := make([]string, 0, len(response.GetFile()))
+func fileNames(response *pluginpb.CodeGeneratorResponse) []string {
+	names := make([]string, 0, len(response.GetFile()))
 	for _, file := range response.GetFile() {
-		wantFiles = append(wantFiles, file.GetName())
+		names = append(names, file.GetName())
 	}
-	slices.Sort(wantFiles)
-	require.Equal(t, wantFiles, gatherGoldenFiles(t, goldenPath))
+	slices.Sort(names)
+	return names
+}
 
+func fileContents(response *pluginpb.CodeGeneratorResponse) map[string]string {
+	contents := make(map[string]string, len(response.GetFile()))
 	for _, file := range response.GetFile() {
-		t.Run(file.GetName(), func(t *testing.T) {
-			t.Parallel()
-			filename := path.Join(goldenPath, file.GetName())
-			want, err := os.ReadFile(filename)
-			require.NoError(t, err)
-			require.Equal(t, string(want), file.GetContent())
-		})
+		contents[file.GetName()] = file.GetContent()
 	}
+	return contents
 }
 
 func gatherGoldenFiles(t *testing.T, dir string) []string {

@@ -103,6 +103,14 @@ func WithBundle() GeneratorOption {
 	}
 }
 
+// WithOmitID omits the root "$id" keyword from generated schemas. Output file
+// names returned by FileName are unchanged.
+func WithOmitID() GeneratorOption {
+	return func(p *Generator) {
+		p.omitID = true
+	}
+}
+
 // Generator is a JSON schema generator for protobuf messages.
 type Generator struct {
 	schema               map[protoreflect.FullName]*msgSchema
@@ -111,6 +119,7 @@ type Generator struct {
 	additionalProperties bool
 	strict               bool
 	bundle               bool
+	omitID               bool
 }
 
 // NewGenerator creates a new JSON schema generator with the given options.
@@ -168,12 +177,15 @@ func (p *Generator) bundleSchema(entry *msgSchema) map[string]any {
 	for ref := range entry.refs {
 		p.bundleReferences(ref, defs)
 	}
-	return map[string]any{
+	result := map[string]any{
 		"$schema": "https://json-schema.org/draft/2020-12/schema",
-		"$id":     p.getID(entry.desc.FullName(), true),
 		"$ref":    p.getID(entry.desc.FullName(), false),
 		"$defs":   defs,
 	}
+	if !p.omitID {
+		result["$id"] = p.getID(entry.desc.FullName(), true)
+	}
+	return result
 }
 
 // bundleReferences recursively collects all referenced schemas and adds them to the defs map.
@@ -250,7 +262,7 @@ func (p *Generator) generate(desc protoreflect.MessageDescriptor) (*msgSchema, e
 		id:     p.getID(desc.FullName(), false),
 	}
 	entry.schema["$schema"] = "https://json-schema.org/draft/2020-12/schema"
-	if !p.bundle {
+	if !p.bundle && !p.omitID {
 		entry.schema["$id"] = entry.id
 	}
 	entry.schema["title"] = nameToTitle(desc.Name())

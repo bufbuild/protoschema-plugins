@@ -91,6 +91,7 @@ func writeFiles(
 
 func parseOptions(param string) ([][]jsonschema.GeneratorOption, error) {
 	var baseOpts []jsonschema.GeneratorOption
+	var omitID bool
 
 	targets := make(map[string]struct{})
 	if param != "" { // nolint:nestif
@@ -110,6 +111,12 @@ func parseOptions(param string) ([][]jsonschema.GeneratorOption, error) {
 				} else if value {
 					baseOpts = append(baseOpts, jsonschema.WithAdditionalProperties())
 				}
+			case "omit_id":
+				value, err := parseBoolean(value)
+				if err != nil {
+					return nil, err
+				}
+				omitID = value
 			case "target":
 				// Targets are delimited by '+', e.g. "proto+json".
 				targetsList := strings.Split(value, "+")
@@ -120,6 +127,9 @@ func parseOptions(param string) ([][]jsonschema.GeneratorOption, error) {
 				return nil, fmt.Errorf("unknown parameter %q", param)
 			}
 		}
+	}
+	if omitID {
+		baseOpts = append(baseOpts, jsonschema.WithOmitID())
 	}
 	return generateOptions(baseOpts, targets)
 }
