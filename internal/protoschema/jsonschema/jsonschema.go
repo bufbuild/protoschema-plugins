@@ -103,6 +103,28 @@ func WithBundle() GeneratorOption {
 	}
 }
 
+// WithOmitID omits the root "$id" keyword from generated schemas. Output file
+// names returned by FileName are unchanged.
+func WithOmitID() GeneratorOption {
+	return func(p *Generator) {
+		p.omitID = true
+	}
+}
+
+// WithInlineBundleRoot places each bundled root message schema at the top level
+// instead of under "$defs" behind a root "$ref". It applies only when bundling
+// is enabled with WithBundle.
+//
+// Inlining preserves the root message's ProtoJSON type (such as "object" for
+// regular messages or "string" for google.protobuf.Timestamp), keeps referenced
+// schemas in "$defs", and omits "$defs" when empty. Recursive root messages
+// remain in "$defs" so internal "#/$defs/..." references resolve.
+func WithInlineBundleRoot() GeneratorOption {
+	return func(p *Generator) {
+		p.inlineBundleRoot = true
+	}
+}
+
 // Generator is a JSON schema generator for protobuf messages.
 type Generator struct {
 	schema               map[protoreflect.FullName]*msgSchema
@@ -111,6 +133,8 @@ type Generator struct {
 	additionalProperties bool
 	strict               bool
 	bundle               bool
+	omitID               bool
+	inlineBundleRoot     bool
 }
 
 // NewGenerator creates a new JSON schema generator with the given options.
@@ -155,20 +179,44 @@ func (p *Generator) Generate() map[protoreflect.FullName]map[string]any {
 	return result
 }
 
+// FileName returns the output file name for the schema of the named message.
+func (p *Generator) FileName(name protoreflect.FullName) string {
+	return p.getID(name, p.bundle)
+}
+
 // bundleSchema creates a bundled schema for the given entry.
 func (p *Generator) bundleSchema(entry *msgSchema) map[string]any {
+	if p.inlineBundleRoot {
+		result := maps.Clone(entry.schema)
+		if !p.omitID {
+			result["$id"] = p.getID(entry.desc.FullName(), true)
+		}
+		if len(entry.refs) > 0 {
+			defs := make(map[string]any, len(entry.refs))
+			for ref := range entry.refs {
+				p.bundleReferences(ref, defs)
+			}
+			if len(defs) > 0 {
+				result["$defs"] = defs
+			}
+		}
+		return result
+	}
 	defs := make(map[string]any, len(entry.refs)+1)
 	defs[strings.TrimPrefix(entry.id, defsPrefix)] = entry.schema
 	// Collect all referenced schemas.
 	for ref := range entry.refs {
 		p.bundleReferences(ref, defs)
 	}
-	return map[string]any{
+	result := map[string]any{
 		"$schema": "https://json-schema.org/draft/2020-12/schema",
-		"$id":     p.getID(entry.desc, true),
-		"$ref":    p.getID(entry.desc, false),
+		"$ref":    p.getID(entry.desc.FullName(), false),
 		"$defs":   defs,
 	}
+	if !p.omitID {
+		result["$id"] = p.getID(entry.desc.FullName(), true)
+	}
+	return result
 }
 
 // bundleReferences recursively collects all referenced schemas and adds them to the defs map.
@@ -202,18 +250,18 @@ type msgSchema struct {
 	added bool
 }
 
-// getID returns the ID for the given descriptor.
+// getID returns the ID for the named message.
 //
 // If bundleID is true, the ID for the bundle is returned.
-func (p *Generator) getID(desc protoreflect.Descriptor, bundleID bool) string {
+func (p *Generator) getID(name protoreflect.FullName, bundleID bool) string {
 	var result string
 	if !bundleID && p.bundle {
 		result = defsPrefix
 	}
 	if p.useJSONNames {
-		result += string(desc.FullName()) + ".jsonschema"
+		result += string(name) + ".jsonschema"
 	} else {
-		result += string(desc.FullName()) + ".schema"
+		result += string(name) + ".schema"
 	}
 	if p.strict {
 		result += ".strict"
@@ -229,7 +277,7 @@ func (p *Generator) getRef(fdesc protoreflect.FieldDescriptor) string {
 	if !p.bundle && fdesc.Parent() == fdesc.Message() {
 		return "#"
 	}
-	return p.getID(fdesc.Message(), false)
+	return p.getID(fdesc.Message().FullName(), false)
 }
 
 // generate is the entry point for (recursively) generating the schema for a message descriptor.
@@ -242,10 +290,10 @@ func (p *Generator) generate(desc protoreflect.MessageDescriptor) (*msgSchema, e
 	entry := &msgSchema{
 		desc:   desc,
 		schema: make(map[string]any),
-		id:     p.getID(desc, false),
+		id:     p.getID(desc.FullName(), false),
 	}
 	entry.schema["$schema"] = "https://json-schema.org/draft/2020-12/schema"
-	if !p.bundle {
+	if !p.bundle && !p.omitID {
 		entry.schema["$id"] = entry.id
 	}
 	entry.schema["title"] = nameToTitle(desc.Name())

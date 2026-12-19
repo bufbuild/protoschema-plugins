@@ -15,15 +15,21 @@
 package jsonschema
 
 import (
+	"bytes"
 	"encoding/json"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 
+	testv1 "github.com/bufbuild/protoschema-plugins/internal/gen/proto/buf/protoschema/test/v1"
+	"github.com/bufbuild/protoschema-plugins/internal/gen/proto/bufext/cel/expr/conformance/proto3"
 	"github.com/bufbuild/protoschema-plugins/internal/protoschema/golden"
 	"github.com/santhosh-tekuri/jsonschema/v6"
 	"github.com/stretchr/testify/require"
+	"google.golang.org/protobuf/reflect/protoreflect"
+	"google.golang.org/protobuf/types/known/timestamppb"
 	"gopkg.in/yaml.v3"
 )
 
@@ -40,16 +46,12 @@ func TestJSONSchemaGolden(t *testing.T) {
 
 	schemas := generator.Generate()
 	require.NoError(t, err)
-	for _, jsonSchema := range schemas {
+	for name, jsonSchema := range schemas {
 		// Serialize the JSON
 		data, err := json.MarshalIndent(jsonSchema, "", "  ")
 		require.NoError(t, err)
 
-		identifier, ok := jsonSchema["$id"].(string)
-		require.True(t, ok)
-		require.NotEmpty(t, identifier)
-
-		filePath := filepath.Join(dirPath, identifier)
+		filePath := filepath.Join(dirPath, generator.FileName(name))
 		err = golden.CheckGolden(filePath, string(data)+"\n")
 		require.NoError(t, err)
 	}
@@ -195,4 +197,276 @@ func readSchema(t *testing.T, path string) map[string]any {
 	var schema map[string]any
 	require.NoError(t, json.Unmarshal(data, &schema))
 	return schema
+}
+func TestGeneratorFileName(t *testing.T) {
+	t.Parallel()
+
+	tests := []struct {
+		name string
+		opts []GeneratorOption
+		want string
+	}{
+		{
+			name: "proto",
+			want: "example.v1.Order.schema.json",
+		},
+		{
+			name: "proto-bundle",
+			opts: []GeneratorOption{WithBundle()},
+			want: "example.v1.Order.schema.bundle.json",
+		},
+		{
+			name: "proto-strict",
+			opts: []GeneratorOption{WithStrict()},
+			want: "example.v1.Order.schema.strict.json",
+		},
+		{
+			name: "proto-strict-bundle",
+			opts: []GeneratorOption{WithStrict(), WithBundle()},
+			want: "example.v1.Order.schema.strict.bundle.json",
+		},
+		{
+			name: "json",
+			opts: []GeneratorOption{WithJSONNames()},
+			want: "example.v1.Order.jsonschema.json",
+		},
+		{
+			name: "json-bundle",
+			opts: []GeneratorOption{WithJSONNames(), WithBundle()},
+			want: "example.v1.Order.jsonschema.bundle.json",
+		},
+		{
+			name: "json-strict",
+			opts: []GeneratorOption{WithJSONNames(), WithStrict()},
+			want: "example.v1.Order.jsonschema.strict.json",
+		},
+		{
+			name: "json-strict-bundle",
+			opts: []GeneratorOption{WithJSONNames(), WithStrict(), WithBundle()},
+			want: "example.v1.Order.jsonschema.strict.bundle.json",
+		},
+	}
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			gen := NewGenerator(tc.opts...)
+			require.Equal(t, tc.want, gen.FileName("example.v1.Order"))
+		})
+	}
+}
+
+func compileGeneratedSchema(t *testing.T, gen *Generator, target protoreflect.FullName) *jsonschema.Schema {
+	t.Helper()
+	compiler := jsonschema.NewCompiler()
+	for name, schema := range gen.Generate() {
+		raw, err := json.Marshal(schema)
+		require.NoError(t, err)
+		doc, err := jsonschema.UnmarshalJSON(bytes.NewReader(raw))
+		require.NoError(t, err)
+		require.NoError(t, compiler.AddResource(gen.FileName(name), doc))
+	}
+	compiled, err := compiler.Compile(gen.FileName(target))
+	require.NoError(t, err)
+	return compiled
+}
+
+func TestOmitID(t *testing.T) {
+	t.Parallel()
+
+	tests := []struct {
+		name     string
+		baseOpts []GeneratorOption
+	}{
+		{
+			name:     "bundled schema omits $id and keeps $ref",
+			baseOpts: []GeneratorOption{WithStrict(), WithBundle()},
+		},
+		{
+			name:     "non-bundled schema omits $id and resolves cross-file $ref",
+			baseOpts: []GeneratorOption{WithStrict()},
+		},
+	}
+
+	for _, testCase := range tests {
+		t.Run(testCase.name, func(t *testing.T) {
+			t.Parallel()
+			desc := (&testv1.Product{}).ProtoReflect().Descriptor()
+
+			baseline := NewGenerator(testCase.baseOpts...)
+			require.NoError(t, baseline.Add(desc))
+			wantAll := baseline.Generate()
+
+			omitted := NewGenerator(append(slices.Clone(testCase.baseOpts), WithOmitID())...)
+			require.NoError(t, omitted.Add(desc))
+			gotAll := omitted.Generate()
+
+			require.Len(t, gotAll, len(wantAll))
+			for name, want := range wantAll {
+				require.Equal(t, baseline.FileName(name), omitted.FileName(name))
+				got, ok := gotAll[name]
+				require.True(t, ok, name)
+				require.Contains(t, want, "$id", name)
+				delete(want, "$id")
+				require.Equal(t, want, got, name)
+			}
+
+			compiled := compileGeneratedSchema(t, omitted, desc.FullName())
+			require.NoError(t, compiled.Validate(map[string]any{
+				"product_id":   1,
+				"product_name": "apple",
+				"price":        1.5,
+				"location":     map[string]any{"lat": 37.7, "long": -122.4},
+			}))
+			err := compiled.Validate(map[string]any{
+				"product_id":   1,
+				"product_name": "apple",
+				"price":        1.5,
+				"location":     map[string]any{"lat": 91.0, "long": -122.4},
+			})
+			require.ErrorContains(t, err, "/location/lat")
+		})
+	}
+}
+
+func TestInlineBundleRoot(t *testing.T) {
+	t.Parallel()
+
+	t.Run("flat message omits $defs and keeps $id", func(t *testing.T) {
+		t.Parallel()
+		desc := (&testv1.Product_Location{}).ProtoReflect().Descriptor()
+		gen := NewGenerator(WithStrict(), WithBundle(), WithInlineBundleRoot())
+		require.NoError(t, gen.Add(desc))
+
+		got := gen.Generate()[desc.FullName()]
+		require.Equal(t, "buf.protoschema.test.v1.Product.Location.schema.strict.bundle.json", gen.FileName(desc.FullName()))
+		require.Equal(t, "buf.protoschema.test.v1.Product.Location.schema.strict.bundle.json", got["$id"])
+		require.Equal(t, "object", got["type"])
+		require.NotContains(t, got, "$ref")
+		require.NotContains(t, got, "$defs")
+		compiled := compileGeneratedSchema(t, gen, desc.FullName())
+		require.NoError(t, compiled.Validate(map[string]any{"lat": 37.7, "long": -122.4}))
+		require.Error(t, compiled.Validate(map[string]any{"lat": 91.0, "long": -122.4}))
+	})
+
+	t.Run("referenced message stays in $defs", func(t *testing.T) {
+		t.Parallel()
+		desc := (&testv1.Product{}).ProtoReflect().Descriptor()
+		gen := NewGenerator(WithStrict(), WithBundle(), WithInlineBundleRoot())
+		require.NoError(t, gen.Add(desc))
+
+		got := gen.Generate()[desc.FullName()]
+		require.Equal(t, "buf.protoschema.test.v1.Product.schema.strict.bundle.json", gen.FileName(desc.FullName()))
+		require.Equal(t, "buf.protoschema.test.v1.Product.schema.strict.bundle.json", got["$id"])
+		require.Equal(t, "object", got["type"])
+		require.NotContains(t, got, "$ref")
+		defs, ok := got["$defs"].(map[string]any)
+		require.True(t, ok)
+		require.Contains(t, defs, "buf.protoschema.test.v1.Product.Location.schema.strict.json")
+		require.NotContains(t, defs, "buf.protoschema.test.v1.Product.schema.strict.json")
+		compiled := compileGeneratedSchema(t, gen, desc.FullName())
+		require.NoError(t, compiled.Validate(map[string]any{
+			"product_id":   1,
+			"product_name": "apple",
+			"price":        1.5,
+			"location":     map[string]any{"lat": 37.7, "long": -122.4},
+		}))
+		require.Error(t, compiled.Validate(map[string]any{
+			"product_id":   1,
+			"product_name": "apple",
+			"price":        1.5,
+			"location":     map[string]any{"lat": 91.0, "long": -122.4},
+		}))
+	})
+
+	t.Run("recursive message resolves self reference", func(t *testing.T) {
+		t.Parallel()
+		desc := (&proto3.NestedTestAllTypes{}).ProtoReflect().Descriptor()
+		gen := NewGenerator(WithStrict(), WithBundle(), WithInlineBundleRoot())
+		require.NoError(t, gen.Add(desc))
+
+		got := gen.Generate()[desc.FullName()]
+		require.Equal(t, "object", got["type"])
+		require.NotContains(t, got, "$ref")
+		defs, ok := got["$defs"].(map[string]any)
+		require.True(t, ok)
+		require.Contains(t, defs, "bufext.cel.expr.conformance.proto3.NestedTestAllTypes.schema.strict.json")
+		compiled := compileGeneratedSchema(t, gen, desc.FullName())
+		require.NoError(t, compiled.Validate(map[string]any{
+			"child": map[string]any{
+				"child": map[string]any{},
+			},
+		}))
+		require.Error(t, compiled.Validate(map[string]any{
+			"child": map[string]any{
+				"child": map[string]any{"unknown": 1},
+			},
+		}))
+	})
+
+	t.Run("well-known type preserves ProtoJSON root type", func(t *testing.T) {
+		t.Parallel()
+		desc := (&timestamppb.Timestamp{}).ProtoReflect().Descriptor()
+		gen := NewGenerator(WithStrict(), WithBundle(), WithInlineBundleRoot())
+		require.NoError(t, gen.Add(desc))
+
+		got := gen.Generate()[desc.FullName()]
+		require.Equal(t, "google.protobuf.Timestamp.schema.strict.bundle.json", gen.FileName(desc.FullName()))
+		require.Equal(t, "string", got["type"])
+		require.NotContains(t, got, "$ref")
+		require.NotContains(t, got, "$defs")
+		compiled := compileGeneratedSchema(t, gen, desc.FullName())
+		require.NoError(t, compiled.Validate("2026-01-02T03:04:05Z"))
+		require.Error(t, compiled.Validate(123))
+	})
+
+	t.Run("without WithBundle matches non-bundled output", func(t *testing.T) {
+		t.Parallel()
+		desc := (&testv1.Product{}).ProtoReflect().Descriptor()
+		baseline := NewGenerator(WithStrict())
+		require.NoError(t, baseline.Add(desc))
+		withInline := NewGenerator(WithStrict(), WithInlineBundleRoot())
+		require.NoError(t, withInline.Add(desc))
+
+		require.Equal(t, baseline.Generate(), withInline.Generate())
+	})
+
+	t.Run("JSON names option and option order independence", func(t *testing.T) {
+		t.Parallel()
+		desc := (&testv1.Product{}).ProtoReflect().Descriptor()
+		genA := NewGenerator(WithJSONNames(), WithBundle(), WithInlineBundleRoot(), WithOmitID())
+		genB := NewGenerator(WithOmitID(), WithInlineBundleRoot(), WithBundle(), WithJSONNames())
+		require.NoError(t, genA.Add(desc))
+		require.NoError(t, genB.Add(desc))
+
+		gotA := genA.Generate()[desc.FullName()]
+		gotB := genB.Generate()[desc.FullName()]
+		require.Equal(t, gotA, gotB)
+		require.Equal(t, "buf.protoschema.test.v1.Product.jsonschema.bundle.json", genA.FileName(desc.FullName()))
+		require.NotContains(t, gotA, "$id")
+		require.NotContains(t, gotA, "$ref")
+		properties, ok := gotA["properties"].(map[string]any)
+		require.True(t, ok)
+		require.Contains(t, properties, "productName")
+	})
+
+	t.Run("adding parent and child does not leak $id or $defs into child", func(t *testing.T) {
+		t.Parallel()
+		parentDesc := (&testv1.Product{}).ProtoReflect().Descriptor()
+		childDesc := (&testv1.Product_Location{}).ProtoReflect().Descriptor()
+		gen := NewGenerator(WithStrict(), WithBundle(), WithInlineBundleRoot())
+		require.NoError(t, gen.Add(parentDesc))
+		require.NoError(t, gen.Add(childDesc))
+
+		generated := gen.Generate()
+		parent := generated[parentDesc.FullName()]
+		child := generated[childDesc.FullName()]
+		defs, ok := parent["$defs"].(map[string]any)
+		require.True(t, ok)
+		childDef, ok := defs["buf.protoschema.test.v1.Product.Location.schema.strict.json"].(map[string]any)
+		require.True(t, ok)
+		require.NotContains(t, childDef, "$id")
+		require.NotContains(t, childDef, "$defs")
+		require.Equal(t, "buf.protoschema.test.v1.Product.Location.schema.strict.bundle.json", child["$id"])
+		require.NotContains(t, child, "$defs")
+	})
 }
