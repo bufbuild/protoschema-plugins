@@ -1,0 +1,19 @@
+{
+  "$defs": {
+    "buf.protoschema.test.v1.Edition2024Reference.schema.json": {
+      "$schema": "https://json-schema.org/draft/2020-12/schema",
+      "additionalProperties": false,
+      "description": "A top-level type declared local.",
+      "properties": {
+        "id": {
+          "type": "string"
+        }
+      },
+      "title": "Edition2024 Reference",
+      "type": "object"
+    }
+  },
+  "$id": "buf.protoschema.test.v1.Edition2024Reference.schema.bundle.json",
+  "$ref": "#/$defs/buf.protoschema.test.v1.Edition2024Reference.schema.json",
+  "$schema": "https://json-schema.org/draft/2020-12/schema"
+}

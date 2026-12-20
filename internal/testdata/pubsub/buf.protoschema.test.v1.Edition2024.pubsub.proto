@@ -1,0 +1,21 @@
+syntax = "proto2";
+message Edition2024 {
+  optional Local local = 1;
+  optional Exported exported = 2;
+  optional Closed closed = 3;
+  optional Inline_buf_protoschema_test_v1_Edition2024Reference reference = 4;
+  optional string range_100km = 5;
+  message Local {
+    optional string value = 1;
+  }
+  message Exported {
+    optional string value = 1;
+  }
+  message Inline_buf_protoschema_test_v1_Edition2024Reference {
+    optional string id = 1;
+  }
+  enum Closed {
+    CLOSED_UNSPECIFIED = 0;
+    CLOSED_VALUE = 1;
+  }
+}
