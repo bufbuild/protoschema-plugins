@@ -104,6 +104,7 @@ func requireNoUnknownFields(t *testing.T, message protoreflect.Message) {
 }
 
 func populate(t *testing.T, message protoreflect.Message, depth int) {
+	t.Helper()
 	if depth == 0 {
 		return
 	}
@@ -128,6 +129,7 @@ func populate(t *testing.T, message protoreflect.Message, depth int) {
 }
 
 func populateList(t *testing.T, list protoreflect.List, field protoreflect.FieldDescriptor, depth int) {
+	t.Helper()
 	for range 2 {
 		switch field.Kind() {
 		case protoreflect.MessageKind, protoreflect.GroupKind:
@@ -139,6 +141,7 @@ func populateList(t *testing.T, list protoreflect.List, field protoreflect.Field
 }
 
 func populateMap(t *testing.T, mapValue protoreflect.Map, field protoreflect.FieldDescriptor, depth int) {
+	t.Helper()
 	key := scalarValue(t, field.MapKey()).MapKey()
 	valueField := field.MapValue()
 	switch valueField.Kind() {
@@ -150,6 +153,7 @@ func populateMap(t *testing.T, mapValue protoreflect.Map, field protoreflect.Fie
 }
 
 func scalarValue(t *testing.T, field protoreflect.FieldDescriptor) protoreflect.Value {
+	t.Helper()
 	switch field.Kind() {
 	case protoreflect.BoolKind:
 		return protoreflect.ValueOfBool(true)
