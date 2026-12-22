@@ -31,10 +31,21 @@ const (
 // Generate generates a PubSub schema in the form of a single self-contained messaged normalized to
 // proto2 for the given message descriptor.
 func Generate(input protoreflect.MessageDescriptor) (string, error) {
+	fileDesc, err := generateFileDescriptor(input)
+	if err != nil {
+		return "", err
+	}
+	printer := &protoprint.Printer{
+		Compact: true,
+	}
+	return printer.PrintProtoToString(fileDesc)
+}
+
+func generateFileDescriptor(input protoreflect.MessageDescriptor) (protoreflect.FileDescriptor, error) {
 	normalizer := normalize.NewNormalizer()
 	rootMsg, err := normalizer.Normalize(input)
 	if err != nil {
-		return "", err
+		return nil, err
 	}
 	file := &descriptorpb.FileDescriptorProto{
 		Name: new(FileExtension),
@@ -46,12 +57,5 @@ func Generate(input protoreflect.MessageDescriptor) (string, error) {
 			rootMsg,
 		},
 	}
-	fileDesc, err := protodesc.NewFile(file, new(protoregistry.Files))
-	if err != nil {
-		return "", err
-	}
-	printer := &protoprint.Printer{
-		Compact: true,
-	}
-	return printer.PrintProtoToString(fileDesc)
+	return protodesc.NewFile(file, new(protoregistry.Files))
 }
