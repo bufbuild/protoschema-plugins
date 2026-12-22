@@ -95,6 +95,7 @@ func (n *Normalizer) inlineMessage(msgDesc protoreflect.MessageDescriptor) error
 
 func (n *Normalizer) inlineEnum(enumDesc protoreflect.EnumDescriptor) error {
 	enum := protodesc.ToEnumDescriptorProto(enumDesc)
+	stripEnumOptions(enum)
 	// Create a message to hold the enum.
 	msg := &descriptorpb.DescriptorProto{
 		Name: new(n.addMangledName(string(enumDesc.FullName()), string(enumDesc.Name()))),
@@ -121,10 +122,24 @@ func (n *Normalizer) inlineRefs(msgDescPb *descriptorpb.DescriptorProto, msgDesc
 	for _, oneOf := range msgDescPb.GetOneofDecl() {
 		stripExtensionsAndUnknown(oneOf.GetOptions())
 	}
+	for _, enum := range msgDescPb.GetEnumType() {
+		stripEnumOptions(enum)
+	}
 
 	// Remap types in fields.
 	syntheticOneofs := map[int32]struct{}{}
 	for _, field := range msgDescPb.GetField() {
+		// Editions express required and delimited fields as features, which
+		// are stripped below, so carry them over to proto2 first.
+		fieldDesc := msgDesc.Fields().ByNumber(protoreflect.FieldNumber(field.GetNumber()))
+		if fieldDesc.Syntax() == protoreflect.Editions {
+			if fieldDesc.Kind() == protoreflect.GroupKind {
+				return fmt.Errorf("field %s uses delimited message encoding, which a proto2 schema cannot express", fieldDesc.FullName())
+			}
+			if fieldDesc.Cardinality() == protoreflect.Required {
+				field.Label = descriptorpb.FieldDescriptorProto_LABEL_REQUIRED.Enum()
+			}
+		}
 		stripExtensionsAndUnknown(field.GetOptions())
 		if field.GetProto3Optional() {
 			// Since we currently normalize to proto2, we need to
@@ -284,13 +299,22 @@ func findRootAndPath(target protoreflect.Descriptor) (protoreflect.MessageDescri
 	return msg, path
 }
 
+func stripEnumOptions(enum *descriptorpb.EnumDescriptorProto) {
+	stripExtensionsAndUnknown(enum.GetOptions())
+	for _, value := range enum.GetValue() {
+		stripExtensionsAndUnknown(value.GetOptions())
+	}
+}
+
+// stripExtensionsAndUnknown clears custom options, unknown fields and
+// editions features, which are not valid in the proto2 output.
 func stripExtensionsAndUnknown(options protoreflect.ProtoMessage) {
 	msg := options.ProtoReflect()
 	if !msg.IsValid() {
 		return
 	}
 	msg.Range(func(field protoreflect.FieldDescriptor, _ protoreflect.Value) bool {
-		if field.IsExtension() {
+		if field.IsExtension() || field.Name() == "features" {
 			msg.Clear(field)
 		}
 		return true

@@ -1,0 +1,4 @@
+syntax = "proto2";
+message Edition2024Reference {
+  optional string id = 1;
+}

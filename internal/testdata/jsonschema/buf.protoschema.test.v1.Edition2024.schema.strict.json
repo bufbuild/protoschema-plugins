@@ -1,0 +1,30 @@
+{
+  "$id": "buf.protoschema.test.v1.Edition2024.schema.strict.json",
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "additionalProperties": false,
+  "description": "Exercises edition 2024 symbol visibility and naming style.",
+  "properties": {
+    "closed": {
+      "enum": [
+        "CLOSED_UNSPECIFIED",
+        "CLOSED_VALUE"
+      ],
+      "title": "Closed",
+      "type": "string"
+    },
+    "exported": {
+      "$ref": "buf.protoschema.test.v1.Edition2024.Exported.schema.strict.json"
+    },
+    "local": {
+      "$ref": "buf.protoschema.test.v1.Edition2024.Local.schema.strict.json"
+    },
+    "range_100km": {
+      "type": "string"
+    },
+    "reference": {
+      "$ref": "buf.protoschema.test.v1.Edition2024Reference.schema.strict.json"
+    }
+  },
+  "title": "Edition2024",
+  "type": "object"
+}

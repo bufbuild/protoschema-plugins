@@ -1,0 +1,13 @@
+{
+  "$id": "buf.protoschema.test.v1.Edition2024.Local.jsonschema.json",
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "additionalProperties": false,
+  "description": "Nested types are local by default in edition 2024.",
+  "properties": {
+    "value": {
+      "type": "string"
+    }
+  },
+  "title": "Local",
+  "type": "object"
+}

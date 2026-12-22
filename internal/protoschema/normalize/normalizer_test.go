@@ -19,6 +19,7 @@ import (
 
 	"github.com/stretchr/testify/require"
 	"google.golang.org/protobuf/reflect/protodesc"
+	"google.golang.org/protobuf/reflect/protoreflect"
 	"google.golang.org/protobuf/types/descriptorpb"
 )
 
@@ -134,4 +135,68 @@ func TestNormalize_ThreeLevelNesting(t *testing.T) {
 
 	// The type name should be in top-down nesting order, not reversed.
 	require.Equal(t, "Organization.Department.Team", teamsField.GetTypeName())
+}
+
+// buildEditionsDescriptor creates an edition 2024 message with one field that
+// carries the given features.
+func buildEditionsDescriptor(t *testing.T, features *descriptorpb.FeatureSet) protoreflect.MessageDescriptor {
+	t.Helper()
+	fileProto := &descriptorpb.FileDescriptorProto{
+		Name:    new("editions.proto"),
+		Package: new("test.v1"),
+		Syntax:  new("editions"),
+		Edition: new(descriptorpb.Edition_EDITION_2024),
+		MessageType: []*descriptorpb.DescriptorProto{
+			{
+				Name: new("Root"),
+				Field: []*descriptorpb.FieldDescriptorProto{
+					{
+						Name:     new("child"),
+						Number:   new(int32(1)),
+						Type:     new(descriptorpb.FieldDescriptorProto_TYPE_MESSAGE),
+						TypeName: new(".test.v1.Child"),
+						Label:    new(descriptorpb.FieldDescriptorProto_LABEL_OPTIONAL),
+						Options:  &descriptorpb.FieldOptions{Features: features},
+					},
+				},
+			},
+			{
+				Name: new("Child"),
+				Field: []*descriptorpb.FieldDescriptorProto{
+					{
+						Name:   new("name"),
+						Number: new(int32(1)),
+						Type:   new(descriptorpb.FieldDescriptorProto_TYPE_STRING),
+						Label:  new(descriptorpb.FieldDescriptorProto_LABEL_OPTIONAL),
+					},
+				},
+			},
+		},
+	}
+	file, err := protodesc.NewFile(fileProto, nil)
+	require.NoError(t, err)
+	return file.Messages().ByName("Root")
+}
+
+func TestNormalize_EditionsLegacyRequired(t *testing.T) {
+	t.Parallel()
+	root := buildEditionsDescriptor(t, &descriptorpb.FeatureSet{
+		FieldPresence: new(descriptorpb.FeatureSet_LEGACY_REQUIRED),
+	})
+
+	msg, err := NewNormalizer().Normalize(root)
+	require.NoError(t, err)
+	field := msg.GetField()[0]
+	require.Equal(t, descriptorpb.FieldDescriptorProto_LABEL_REQUIRED, field.GetLabel())
+	require.Nil(t, field.GetOptions().GetFeatures())
+}
+
+func TestNormalize_EditionsDelimited(t *testing.T) {
+	t.Parallel()
+	root := buildEditionsDescriptor(t, &descriptorpb.FeatureSet{
+		MessageEncoding: new(descriptorpb.FeatureSet_DELIMITED),
+	})
+
+	_, err := NewNormalizer().Normalize(root)
+	require.ErrorContains(t, err, "delimited")
 }

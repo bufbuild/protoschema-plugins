@@ -1,0 +1,50 @@
+// Copyright 2024-2026 Buf Technologies, Inc.
+//
+// Licensed under the Apache License, Version 2.0 (the "License");
+// you may not use this file except in compliance with the License.
+// You may obtain a copy of the License at
+//
+//      http://www.apache.org/licenses/LICENSE-2.0
+//
+// Unless required by applicable law or agreed to in writing, software
+// distributed under the License is distributed on an "AS IS" BASIS,
+// WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+// See the License for the specific language governing permissions and
+// limitations under the License.
+
+edition = "2024";
+
+package buf.protoschema.test.v1;
+
+// Legacy names such as `range_100km` fail the edition 2024 default.
+option features.enforce_naming_style = STYLE_LEGACY;
+
+// Exercises edition 2024 symbol visibility and naming style.
+message Edition2024 {
+  // Nested types are local by default in edition 2024.
+  message Local {
+    string value = 1;
+  }
+  // An exported nested type can be used from other files.
+  export message Exported {
+    string value = 1;
+  }
+  // A closed enum is inlined as an enum rather than an int32.
+  export enum Closed {
+    option features.enum_type = CLOSED;
+
+    CLOSED_UNSPECIFIED = 0;
+    CLOSED_VALUE = 1;
+  }
+
+  Local local = 1;
+  Exported exported = 2;
+  Closed closed = 3;
+  Edition2024Reference reference = 4;
+  string range_100km = 5;
+}
+
+// A top-level type declared local.
+local message Edition2024Reference {
+  string id = 1;
+}

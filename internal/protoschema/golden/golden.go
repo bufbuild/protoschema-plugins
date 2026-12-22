@@ -57,6 +57,8 @@ func GetTestDescriptors(testdataPath string) ([]protoreflect.MessageDescriptor, 
 		"buf.protoschema.test.v1.JSONNameCollision",
 		"buf.protoschema.test.v1.DeprecatedTest",
 		"buf.protoschema.test.v1.DeprecatedFileTest",
+		"buf.protoschema.test.v1.Edition2024",
+		"buf.protoschema.test.v1.Edition2024Reference",
 	}
 
 	msgs := make([]protoreflect.MessageDescriptor, len(fqns))

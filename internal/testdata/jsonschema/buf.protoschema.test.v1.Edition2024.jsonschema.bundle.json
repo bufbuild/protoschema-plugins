@@ -1,0 +1,86 @@
+{
+  "$defs": {
+    "buf.protoschema.test.v1.Edition2024.Exported.jsonschema.json": {
+      "$schema": "https://json-schema.org/draft/2020-12/schema",
+      "additionalProperties": false,
+      "description": "An exported nested type can be used from other files.",
+      "properties": {
+        "value": {
+          "type": "string"
+        }
+      },
+      "title": "Exported",
+      "type": "object"
+    },
+    "buf.protoschema.test.v1.Edition2024.Local.jsonschema.json": {
+      "$schema": "https://json-schema.org/draft/2020-12/schema",
+      "additionalProperties": false,
+      "description": "Nested types are local by default in edition 2024.",
+      "properties": {
+        "value": {
+          "type": "string"
+        }
+      },
+      "title": "Local",
+      "type": "object"
+    },
+    "buf.protoschema.test.v1.Edition2024.jsonschema.json": {
+      "$schema": "https://json-schema.org/draft/2020-12/schema",
+      "additionalProperties": false,
+      "description": "Exercises edition 2024 symbol visibility and naming style.",
+      "patternProperties": {
+        "^(range_100km)$": {
+          "type": "string"
+        }
+      },
+      "properties": {
+        "closed": {
+          "anyOf": [
+            {
+              "enum": [
+                "CLOSED_UNSPECIFIED",
+                "CLOSED_VALUE"
+              ],
+              "type": "string"
+            },
+            {
+              "maximum": 2147483647,
+              "minimum": -2147483648,
+              "type": "integer"
+            }
+          ],
+          "title": "Closed"
+        },
+        "exported": {
+          "$ref": "#/$defs/buf.protoschema.test.v1.Edition2024.Exported.jsonschema.json"
+        },
+        "local": {
+          "$ref": "#/$defs/buf.protoschema.test.v1.Edition2024.Local.jsonschema.json"
+        },
+        "range100km": {
+          "type": "string"
+        },
+        "reference": {
+          "$ref": "#/$defs/buf.protoschema.test.v1.Edition2024Reference.jsonschema.json"
+        }
+      },
+      "title": "Edition2024",
+      "type": "object"
+    },
+    "buf.protoschema.test.v1.Edition2024Reference.jsonschema.json": {
+      "$schema": "https://json-schema.org/draft/2020-12/schema",
+      "additionalProperties": false,
+      "description": "A top-level type declared local.",
+      "properties": {
+        "id": {
+          "type": "string"
+        }
+      },
+      "title": "Edition2024 Reference",
+      "type": "object"
+    }
+  },
+  "$id": "buf.protoschema.test.v1.Edition2024.jsonschema.bundle.json",
+  "$ref": "#/$defs/buf.protoschema.test.v1.Edition2024.jsonschema.json",
+  "$schema": "https://json-schema.org/draft/2020-12/schema"
+}
