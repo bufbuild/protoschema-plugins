@@ -24,7 +24,6 @@ import (
 
 	"github.com/bufbuild/protoplugin"
 	"github.com/bufbuild/protoschema-plugins/internal/protoschema/jsonschema"
-	"google.golang.org/protobuf/reflect/protoreflect"
 	"google.golang.org/protobuf/types/descriptorpb"
 )
 
@@ -64,7 +63,7 @@ func Handle(
 	}
 
 	for _, gen := range gens {
-		if err := writeFiles(responseWriter, gen.Generate()); err != nil {
+		if err := writeFiles(responseWriter, gen); err != nil {
 			return err
 		}
 	}
@@ -76,22 +75,15 @@ func Handle(
 
 func writeFiles(
 	responseWriter protoplugin.ResponseWriter,
-	schema map[protoreflect.FullName]map[string]any,
+	gen *jsonschema.Generator,
 ) error {
-	for _, entry := range schema {
+	for name, entry := range gen.Generate() {
 		data, err := json.MarshalIndent(entry, "", "  ")
 		if err != nil {
 			return err
 		}
-		identifier, ok := entry["$id"].(string)
-		if !ok {
-			return fmt.Errorf("expected unique id to be a string, got type %T", entry["$id"])
-		}
-		if identifier == "" {
-			return errors.New("expected unique id to be a non-empty string")
-		}
 		responseWriter.AddFile(
-			identifier,
+			gen.FileName(name),
 			string(data)+"\n",
 		)
 	}
@@ -100,6 +92,8 @@ func writeFiles(
 
 func parseOptions(param string) ([][]jsonschema.GeneratorOption, error) {
 	var baseOpts []jsonschema.GeneratorOption
+	var omitID bool
+	var inlineBundleRoot bool
 
 	targets := make(map[string]struct{})
 	if param != "" { // nolint:nestif
@@ -119,6 +113,18 @@ func parseOptions(param string) ([][]jsonschema.GeneratorOption, error) {
 				} else if value {
 					baseOpts = append(baseOpts, jsonschema.WithAdditionalProperties())
 				}
+			case "omit_id":
+				value, err := parseBoolean(value)
+				if err != nil {
+					return nil, err
+				}
+				omitID = value
+			case "inline_bundle_root":
+				value, err := parseBoolean(value)
+				if err != nil {
+					return nil, err
+				}
+				inlineBundleRoot = value
 			case "target":
 				// Targets are delimited by '+', e.g. "proto+json".
 				targetsList := strings.Split(value, "+")
@@ -130,8 +136,13 @@ func parseOptions(param string) ([][]jsonschema.GeneratorOption, error) {
 			}
 		}
 	}
-	return generateOptions(baseOpts, targets)
+	if omitID {
+		baseOpts = append(baseOpts, jsonschema.WithOmitID())
+	}
+	return generateOptions(baseOpts, targets, inlineBundleRoot)
 }
+
+var errInlineBundleRootRequiresBundle = errors.New("inline_bundle_root requires a bundle target")
 
 var allTargets = map[string]struct{}{
 	"proto":               {},
@@ -144,36 +155,48 @@ var allTargets = map[string]struct{}{
 	"json-strict-bundle":  {},
 }
 
-func generateOptions(baseOpts []jsonschema.GeneratorOption, targets map[string]struct{}) ([][]jsonschema.GeneratorOption, error) {
+func generateOptions(baseOpts []jsonschema.GeneratorOption, targets map[string]struct{}, inlineBundleRoot bool) ([][]jsonschema.GeneratorOption, error) {
 	if _, ok := targets["all"]; ok || len(targets) == 0 {
 		targets = allTargets
 	}
 
 	var result [][]jsonschema.GeneratorOption
+	var bundled bool
 	appendOpts := func(opts ...jsonschema.GeneratorOption) {
 		result = append(result, append(slices.Clone(baseOpts), opts...))
+	}
+	appendBundleOpts := func(opts ...jsonschema.GeneratorOption) {
+		bundled = true
+		opts = append(opts, jsonschema.WithBundle())
+		if inlineBundleRoot {
+			opts = append(opts, jsonschema.WithInlineBundleRoot())
+		}
+		appendOpts(opts...)
 	}
 	for target := range targets {
 		switch target {
 		case "proto":
 			appendOpts()
 		case "proto-bundle":
-			appendOpts(jsonschema.WithBundle())
+			appendBundleOpts()
 		case "proto-strict":
 			appendOpts(jsonschema.WithStrict())
 		case "proto-strict-bundle":
-			appendOpts(jsonschema.WithStrict(), jsonschema.WithBundle())
+			appendBundleOpts(jsonschema.WithStrict())
 		case "json":
 			appendOpts(jsonschema.WithJSONNames())
 		case "json-bundle":
-			appendOpts(jsonschema.WithJSONNames(), jsonschema.WithBundle())
+			appendBundleOpts(jsonschema.WithJSONNames())
 		case "json-strict":
 			appendOpts(jsonschema.WithJSONNames(), jsonschema.WithStrict())
 		case "json-strict-bundle":
-			appendOpts(jsonschema.WithJSONNames(), jsonschema.WithStrict(), jsonschema.WithBundle())
+			appendBundleOpts(jsonschema.WithJSONNames(), jsonschema.WithStrict())
 		default:
 			return nil, fmt.Errorf("unknown target %q", target)
 		}
+	}
+	if inlineBundleRoot && !bundled {
+		return nil, errInlineBundleRootRequiresBundle
 	}
 	return result, nil
 }

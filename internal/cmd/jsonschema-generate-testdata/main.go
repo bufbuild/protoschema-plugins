@@ -16,7 +16,6 @@ package main
 
 import (
 	"encoding/json"
-	"errors"
 	"fmt"
 	"os"
 	"path/filepath"
@@ -24,7 +23,6 @@ import (
 	_ "github.com/bufbuild/protoschema-plugins/internal/gen/proto/bufext/cel/expr/conformance/proto3"
 	"github.com/bufbuild/protoschema-plugins/internal/protoschema/golden"
 	"github.com/bufbuild/protoschema-plugins/internal/protoschema/jsonschema"
-	"google.golang.org/protobuf/reflect/protoreflect"
 )
 
 func main() {
@@ -77,28 +75,21 @@ func run() error {
 	}
 
 	for _, generator := range generators {
-		if err := writeJSONSchema(outputDir, generator.Generate()); err != nil {
+		if err := writeJSONSchema(outputDir, generator); err != nil {
 			return err
 		}
 	}
 	return nil
 }
 
-func writeJSONSchema(outputDir string, schema map[protoreflect.FullName]map[string]any) error {
-	for _, jsonSchema := range schema {
+func writeJSONSchema(outputDir string, generator *jsonschema.Generator) error {
+	for name, jsonSchema := range generator.Generate() {
 		// Serialize the JSON
 		data, err := json.MarshalIndent(jsonSchema, "", "  ")
 		if err != nil {
 			return err
 		}
-		identifier, ok := jsonSchema["$id"].(string)
-		if !ok {
-			return errors.New("expected $id to be a string")
-		}
-		if identifier == "" {
-			return errors.New("expected $id to be non-empty")
-		}
-		filePath := filepath.Join(outputDir, identifier)
+		filePath := filepath.Join(outputDir, generator.FileName(name))
 		if err := golden.GenerateGolden(filePath, string(data)+"\n"); err != nil {
 			return err
 		}
